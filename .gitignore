@@ -1,0 +1,35 @@
+# Secrets
+.env
+.env.local
+*.pem
+
+# Python
+.venv/
+venv/
+env/
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg
+*.egg-info/
+build/
+dist/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Vendored upstream SDK (cloned separately per README)
+unitree_sdk2_python/
+
+# Recorded audio / debug dumps
+*.wav
+*.pcm
+*.raw
+*.log
+
+# IDE / OS
+.DS_Store
+.vscode/
+.idea/
+*.swp
+*.swo

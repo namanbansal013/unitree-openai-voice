@@ -1,0 +1,10 @@
+# Core dependency for the robot_s2s_agent (WebSocket to OpenAI Realtime).
+websocket-client>=1.8,<2
+
+# Unitree DDS transport (used by unitree_sdk2_python).
+cyclonedds>=0.10,<1
+
+# Used by the legacy phase1 Mac-mic agent and test_mac_mic.py / test_*.py.
+# Safe to drop if you only ever run robot_s2s_agent.py.
+numpy>=1.26
+sounddevice>=0.5
