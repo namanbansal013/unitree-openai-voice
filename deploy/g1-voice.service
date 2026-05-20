@@ -1,0 +1,30 @@
+[Unit]
+Description=Unitree G1 speech-to-speech voice agent
+Documentation=https://github.com/namanbansal013/unitree-openai-voice
+# Wait until the network (including Wi-Fi for the OpenAI API) is up.
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+User=unitree
+Group=unitree
+WorkingDirectory=/home/unitree/unitree-openai-voice
+# `eth0` is the robot LAN side (DDS + mic multicast). Wi-Fi (for OpenAI)
+# is whatever interface NetworkManager / netplan picked.
+ExecStart=/home/unitree/unitree-openai-voice/.venv/bin/python3 /home/unitree/unitree-openai-voice/robot_s2s_agent.py eth0
+# Restart if the process exits unexpectedly. `on-failure` only restarts on
+# non-zero exit / signal; clean Ctrl+C from journalctl tail won't loop.
+Restart=on-failure
+RestartSec=5s
+# 30s before declaring unresponsive on stop.
+TimeoutStopSec=30s
+# Send all log lines to journald; view with `journalctl -u g1-voice -f`.
+StandardOutput=journal
+StandardError=journal
+# Modest hardening — agent reads .env and writes nothing.
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

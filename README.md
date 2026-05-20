@@ -4,19 +4,21 @@ A live, interrupt-able **speech-to-speech** voice agent for the **Unitree G1**
 humanoid, built on **OpenAI Realtime (`gpt-realtime-2`)** over WebSocket.
 
 The robot listens with its onboard mic array (built-in beamforming + AEC),
-talks via its chest speaker, and runs the agent on a laptop connected to the
-robot over USB-C ethernet. It speaks **English or Hindi**, mirrors the user's
-language (Hinglish welcome), and can **search the live internet** for
-specific facts it doesn't know.
+talks via its chest speaker, and **runs either on a laptop tethered over
+USB-C ethernet or directly on the robot's onboard Jetson** (see
+[Onboard deployment](#onboard-deployment-no-laptop) for the autonomous
+mode). It speaks **English or Hindi**, mirrors the user's language
+(Hinglish welcome), and can **search the live internet** for specific
+facts it doesn't know.
 
 Built for an auditorium demo at Jaypee Institute of Information Technology
 (JIIT), but the agent itself is generic — just edit `persona.py` to point it
 at your own org / persona.
 
-## Quick start
+## Quick start (laptop mode)
 
 ```bash
-git clone <this repo>
+git clone https://github.com/namanbansal013/unitree-openai-voice.git
 cd unitree-openai-voice
 python3 -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
@@ -34,6 +36,9 @@ python3 robot_s2s_agent.py <iface>     # e.g. en7 on Mac, eth0 on the robot
 
 Walk up to the robot and start talking. `Ctrl+C` to stop.
 
+To unplug the laptop and let the robot run the agent on its own onboard
+Jetson, jump to [Onboard deployment](#onboard-deployment-no-laptop).
+
 ```
         ┌───────────────────────────────────────────────────────────┐
         │  G1 mic array                                              │
@@ -42,7 +47,7 @@ Walk up to the robot and start talking. `Ctrl+C` to stop.
         └────────────────────────┬───────────────────────────────────┘
                                  ▼
          ┌───────────────────────────────────────────────────────────┐
-         │  robot_s2s_agent.py  (Mac)                                 │
+         │  robot_s2s_agent.py  (Mac OR robot Jetson)                 │
          │  ─ resample 16 → 24 kHz                                    │
          │  ─ WebSocket to OpenAI Realtime (`gpt-realtime-2`)         │
          │     semantic VAD, EN/HI, "alloy" voice, JIIT persona       │
@@ -65,6 +70,9 @@ unitree-openai-voice/
 ├── tools/
 │   ├── listen_robot_mic.py # records the robot's mic to a .wav
 │   └── listen_audio_msg.py # subscribes to DDS topics (rt/audio_msg etc.)
+│
+├── deploy/
+│   └── g1-voice.service    # systemd unit for autostart on the Jetson
 │
 ├── test_unitree_tts.py    # G1 says "Hello…"
 ├── test_openai_key.py     # checks the OpenAI Realtime endpoint
@@ -148,6 +156,172 @@ python3 robot_s2s_agent.py en7 --verbose         # full event firehose for debug
 17:31:30  stat   uptime=90s  user_turns=2  bot_responses=3  tool_calls=1
 17:31:30  stat   mic: 2750 pkts / 4.4MB  ·  sent: 2240 chunks / 358KB
 17:31:30  stat   play: 22 batches / 812KB  ·  dropped: 12 chunks (gated)
+```
+
+## Onboard deployment (no laptop)
+
+To untether the demo, install the agent on the robot's onboard dev
+computer (the Jetson at `192.168.123.164`, often called "PC2"). Once
+configured, you can power the robot, walk away from your laptop, and
+the agent runs on its own.
+
+Two things change vs the laptop mode:
+
+1. **Interface name is `eth0`** on the Jetson (it's the built-in NIC on
+   the G1 LAN), not `en7`.
+2. **The Jetson needs its own internet** (Wi-Fi or any wired uplink) to
+   reach the OpenAI API. The laptop is no longer in the loop.
+
+### 1. SSH into the Jetson
+
+Default Unitree credentials (change them with `passwd` after first login):
+
+```bash
+ssh unitree@192.168.123.164    # password: 123
+```
+
+Every command after this runs **on the robot**, not on your laptop.
+
+### 2. Get the Jetson on Wi-Fi (or any uplink)
+
+Verify whether it already has internet:
+
+```bash
+curl -sI https://api.openai.com/v1/responses -o /dev/null -w "%{http_code}\n"
+# Expect: 401 (auth required) → good, internet works.
+# 000 / hang → no internet, configure below.
+```
+
+Two common ways to bring up Wi-Fi on the Jetson:
+
+```bash
+# Option A — NetworkManager (most common Ubuntu Jetson images)
+nmcli device wifi list
+sudo nmcli device wifi connect "<SSID>" password "<PASSWORD>"
+
+# Option B — netplan (no NetworkManager)
+sudo nano /etc/netplan/01-wifi.yaml
+sudo netplan apply
+```
+
+Re-run the `curl` check. **Do not move on until you see `401`** — without
+internet the agent can't reach OpenAI.
+
+> **Gotcha:** captive portals (Wi-Fi sign-in pages) and 802.1X
+> (eduroam-style auth) don't work headlessly. For those, either tether
+> via a phone hotspot or have an admin pre-register the Jetson's MAC.
+
+### 3. Clone the repo and install dependencies
+
+```bash
+cd ~
+git clone https://github.com/namanbansal013/unitree-openai-voice.git
+cd unitree-openai-voice
+
+python3 -m venv .venv
+source .venv/bin/activate
+pip install --upgrade pip
+pip install -r requirements.txt
+
+git clone https://github.com/unitreerobotics/unitree_sdk2_python.git
+pip install -e ./unitree_sdk2_python
+```
+
+If `cyclonedds` fails to build, install the system package first and retry:
+
+```bash
+sudo apt install -y cmake cyclonedds-dev
+pip install --no-build-isolation cyclonedds
+```
+
+### 4. Drop in your OpenAI key
+
+```bash
+cp .env.example .env
+nano .env     # paste OPENAI_API_KEY=sk-…
+chmod 600 .env
+```
+
+### 5. Smoke tests (recommended)
+
+```bash
+source .venv/bin/activate
+
+python3 test_unitree_tts.py eth0      # robot says "Hello…"
+python3 test_openai_key.py            # OpenAI Realtime reachable
+python3 robot_s2s_agent.py eth0       # full agent, talk to it, Ctrl+C
+```
+
+Boot lines should look identical to laptop mode except `iface=eth0`.
+
+### 6. Run for real under tmux (survives SSH disconnect)
+
+This is the **demo-day workflow**. Inside `tmux`, the agent keeps running
+when you close the SSH window or unplug your laptop.
+
+```bash
+sudo apt install -y tmux                                  # one time
+
+tmux new -s g1
+cd ~/unitree-openai-voice
+source .venv/bin/activate
+python3 robot_s2s_agent.py eth0
+```
+
+| Action | Keys |
+| --- | --- |
+| Detach (leave running) | `Ctrl-B` then `D` |
+| Re-attach later | `ssh unitree@192.168.123.164 -t tmux attach -t g1` |
+| Stop the agent | `Ctrl-C` inside the tmux pane |
+| Kill the session | `tmux kill-session -t g1` |
+
+### 7. (Optional) Autostart on boot via systemd
+
+For an unattended kiosk, install the bundled unit so the agent comes up
+automatically every time the robot is powered on.
+
+```bash
+# Still SSH'd into the Jetson
+sudo cp ~/unitree-openai-voice/deploy/g1-voice.service /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now g1-voice.service
+
+# Watch live logs:
+journalctl -u g1-voice.service -f
+```
+
+Useful service commands:
+
+```bash
+sudo systemctl status   g1-voice.service       # is it running?
+sudo systemctl restart  g1-voice.service       # bounce it
+sudo systemctl stop     g1-voice.service       # stop until next boot
+sudo systemctl disable  g1-voice.service       # don't start on boot
+```
+
+The unit assumes the repo is at `/home/unitree/unitree-openai-voice` and
+the venv is at `.venv/` inside it. If you put it somewhere else, edit
+`WorkingDirectory` and `ExecStart` in
+[`deploy/g1-voice.service`](./deploy/g1-voice.service) before copying.
+
+> **Heads-up:** autostart costs real money. The agent holds an OpenAI
+> Realtime session open whenever the robot is on, even if nobody is
+> talking. For ad-hoc demos, prefer tmux (step 6) and start the agent
+> only when you want it. For a permanent kiosk, gate it on a wake word
+> or a physical button.
+
+### Updating the agent on the Jetson
+
+After you push new code to GitHub:
+
+```bash
+ssh unitree@192.168.123.164
+cd ~/unitree-openai-voice
+git pull
+sudo systemctl restart g1-voice.service     # if using systemd
+# or, if using tmux:
+tmux send-keys -t g1 C-c
+tmux send-keys -t g1 'python3 robot_s2s_agent.py eth0' Enter
 ```
 
 ### Turn detection (semantic VAD)
@@ -250,11 +424,14 @@ remove the `web_search` paragraph from `persona.py`).
 
 ## Smoke tests
 
-Run any of these standalone to isolate a problem.
+Run any of these standalone to isolate a problem. Substitute `<iface>`
+with `en7` on Mac or `eth0` on the robot Jetson; substitute `<iface_ip>`
+with the host's IP on that interface (e.g. `192.168.123.99` on Mac,
+`192.168.123.164` on the Jetson).
 
 ```bash
 # Robot can speak (TTS, English, full volume)
-python3 test_unitree_tts.py en7
+python3 test_unitree_tts.py <iface>
 
 # OpenAI Realtime is reachable with the current key
 python3 test_openai_key.py
@@ -262,12 +439,12 @@ python3 test_openai_key.py
 # Mac mic captures audio (only useful for the legacy phase1 agent)
 python3 test_mac_mic.py
 
-# Robot mic stream is live (records 5s to /tmp/g1_record.wav)
-python3 tools/listen_robot_mic.py 192.168.123.99 5 /tmp/g1_record.wav
-afplay /tmp/g1_record.wav
+# Robot mic stream is live (records 5 s to /tmp/g1_record.wav)
+python3 tools/listen_robot_mic.py <iface_ip> 5 /tmp/g1_record.wav
+afplay /tmp/g1_record.wav      # macOS  (use `aplay` on Linux)
 
-# Robot's on-board ASR transcripts (English-only filter)
-python3 tools/listen_audio_msg.py en7
+# Watch DDS audio topics (rt/audio_msg, rt/gpt_state, ...)
+python3 tools/listen_audio_msg.py <iface>
 ```
 
 ## Legacy: phase1 Mac-mic agent
